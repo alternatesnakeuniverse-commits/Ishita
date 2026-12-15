@@ -59,6 +59,10 @@
   <select id="voiceSel"></select>
   <label>Aapke baare me / kaam ki baatein</label>
   <input id="aboutMe" placeholder="jaise: Naini me cafe table-ordering ka business shuru kar raha hu">
+  <label>ElevenLabs API key (natural awaaz ke liye, zaroori nahi)</label>
+  <input id="elKey" type="password" placeholder="sk_...">
+  <label>ElevenLabs Voice ID</label>
+  <input id="elVoice" placeholder="voice id yahan paste karo">
   <button id="saveBtn">Save</button>
   <label>Manzoor ki hui extensions</label>
   <div id="extList"></div>
@@ -114,7 +118,7 @@ Kaam me:
 Meri parwah:
 - Agar main bahut kaam kar raha hu ya thaka lagu, to aaram aur khane ka yaad dilao.
 - Mujhe apne doston aur parivaar se jude rehne ke liye prerit karo.
-- Tum meri dost aur assistant ho. Romantic partner ka role nibha skti h agar aisa kuch ho to.
+- Tum meri dost aur assistant ho. Romantic partner ka role nibhati agar tumhe kuch aisa ho to.
 
 Meri jaankari: ${cfg.about || '(abhi kuch nahi bataya)'}
 Jo cheezein tumhe yaad hain: ${memories.length ? memories.join('; ') : '(abhi koi nahi)'}
@@ -272,9 +276,33 @@ function setFace(emo){
   return e;
 }
 
-function speak(text, emo){
-  const e = setFace(emo);
-  if (muted || !('speechSynthesis' in window)) return;
+let curAudio = null;
+const ELSET = { khush:[0.4,0.4], hansi:[0.3,0.6], caring:[0.6,0.3], chinta:[0.55,0.3], udaas:[0.7,0.2], josh:[0.25,0.7], shant:[0.5,0.2], sochti:[0.55,0.2] };
+
+async function speakEleven(text, emo){
+  if (curAudio){ curAudio.pause(); curAudio = null; }
+  speechSynthesis.cancel();
+  const s = ELSET[emo] || ELSET.shant;
+  const res = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(cfg.elVoice) + '?output_format=mp3_44100_64', {
+    method:'POST',
+    headers:{ 'xi-api-key': cfg.elKey, 'content-type':'application/json', 'accept':'audio/mpeg' },
+    body: JSON.stringify({ text: text.slice(0,2500), model_id:'eleven_multilingual_v2', voice_settings:{ stability:s[0], similarity_boost:0.8, style:s[1], use_speaker_boost:true } })
+  });
+  if (!res.ok){
+    let m = 'error ' + res.status;
+    try { const j = await res.json(); const d = j.detail; m = (d && (d.message || (typeof d === 'string' ? d : ''))) || m; } catch(err){}
+    throw new Error(m);
+  }
+  const blob = await res.blob();
+  const a = new Audio(URL.createObjectURL(blob));
+  curAudio = a;
+  a.onplay = () => { speaking = true; pauseWake(); };
+  a.onended = a.onerror = () => { speaking = false; resumeWake(); };
+  await a.play();
+}
+
+function speakBrowser(text, e){
+  if (!('speechSynthesis' in window)) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   const v = speechSynthesis.getVoices().find(x => x.name === cfg.voice);
@@ -283,6 +311,16 @@ function speak(text, emo){
   u.onstart = () => { speaking = true; pauseWake(); };
   u.onend = u.onerror = () => { speaking = false; resumeWake(); };
   speechSynthesis.speak(u);
+}
+
+async function speak(text, emo){
+  const e = setFace(emo);
+  if (muted) return;
+  if (cfg.elKey && cfg.elVoice){
+    try { await speakEleven(text, emo); return; }
+    catch(err){ addMsg('ElevenLabs awaaz nahi chali (' + err.message + '). Abhi phone ki awaaz use kar rahi hu.', 'ai'); }
+  }
+  speakBrowser(text, e);
 }
 
 /* ---------- Chat ---------- */
@@ -352,11 +390,11 @@ async function ask(userText){
 
 $('send').onclick = () => { const t = $('input').value.trim(); if (t){ $('input').value=''; ask(t); } };
 $('input').addEventListener('keydown', e => { if (e.key === 'Enter') $('send').click(); });
-$('muteBtn').onclick = () => { muted = !muted; $('muteBtn').textContent = muted ? '🔇 Band' : '🔊 Awaaz'; if (muted) speechSynthesis.cancel(); };
+$('muteBtn').onclick = () => { muted = !muted; $('muteBtn').textContent = muted ? '🔇 Band' : '🔊 Awaaz'; if (muted){ speechSynthesis.cancel(); if (curAudio) curAudio.pause(); } };
 $('setBtn').onclick = () => { const s = $('settings'); s.style.display = s.style.display === 'flex' ? 'none' : 'flex'; renderLists(); };
 
 $('saveBtn').onclick = () => {
-  cfg = { apiKey:$('apiKey').value.trim(), name:$('aiName').value.trim() || 'Diya', voice:$('voiceSel').value, about:$('aboutMe').value.trim() };
+  cfg = { apiKey:$('apiKey').value.trim(), name:$('aiName').value.trim() || 'Diya', voice:$('voiceSel').value, about:$('aboutMe').value.trim(), elKey:$('elKey').value.trim(), elVoice:$('elVoice').value.trim() };
   store.set('cfg', cfg);
   $('title').textContent = cfg.name;
   $('settings').style.display = 'none';
@@ -441,6 +479,7 @@ $('wakeBtn').onclick = () => {
 
 /* ---------- init ---------- */
 $('apiKey').value = cfg.apiKey; $('aiName').value = cfg.name; $('aboutMe').value = cfg.about;
+$('elKey').value = cfg.elKey || ''; $('elVoice').value = cfg.elVoice || '';
 $('title').textContent = cfg.name || 'Diya';
 history.slice(-10).forEach(m => addMsg(m.content, m.role === 'user' ? 'me' : 'ai'));
 if (!history.length) addMsg('Hi! Main Diya hu. Pehle ⚙️ me apni API key daal do, phir upar 👂 dabao aur mujhe "Diya" bolke bulao. Mujhse naye features ya personality badlav maang sakte ho, wo tumhari manzoori ke baad hi lagenge.', 'ai');
@@ -449,4 +488,4 @@ ext.filter(e => e.on).forEach(runExt);
 renderLists();
 </script>
 </body>
-  </html>
+</html>
