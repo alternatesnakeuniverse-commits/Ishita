@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diya</title>
+<style>
+  :root { --bg:#0e0e12; --card:#17171f; --gold:#d4af37; --text:#f2f2f2; --muted:#9a9aa8; --red:#e04848; --green:#3fb56b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,sans-serif; height:100vh; display:flex; flex-direction:column; }
+  header { padding:12px 16px; background:var(--card); display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #2a2a35; }
+  header h1 { font-size:18px; margin:0; color:var(--gold); }
+  header button { background:none; border:1px solid #333; color:var(--muted); border-radius:8px; padding:6px 10px; font-size:13px; }
+  #extbar { display:flex; gap:6px; flex-wrap:wrap; padding:0 12px; }
+  #extbar button { margin-top:8px; background:#222230; color:var(--gold); border:1px solid #333; border-radius:14px; padding:5px 12px; font-size:13px; }
+  #chat { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:85%; padding:10px 14px; border-radius:16px; line-height:1.5; white-space:pre-wrap; }
+  .me { align-self:flex-end; background:var(--gold); color:#111; border-bottom-right-radius:4px; }
+  .ai { align-self:flex-start; background:var(--card); border-bottom-left-radius:4px; }
+  .card { align-self:stretch; background:#1d1d29; border:1px solid var(--gold); border-radius:14px; padding:12px; }
+  .card h3 { margin:0 0 6px; font-size:14px; color:var(--gold); }
+  .card pre { margin:6px 0; background:#0e0e12; padding:8px; border-radius:8px; max-height:220px; overflow:auto; font-size:12px; white-space:pre-wrap; word-break:break-word; }
+  .card .row { display:flex; gap:8px; margin-top:8px; }
+  .card .row button { flex:1; border:none; border-radius:8px; padding:9px; font-weight:600; font-size:14px; }
+  .yes { background:var(--green); color:#fff; } .no { background:var(--red); color:#fff; }
+  .card small { color:var(--muted); display:block; }
+  #bar { display:flex; gap:8px; padding:10px; background:var(--card); border-top:1px solid #2a2a35; }
+  #input { flex:1; background:#0e0e12; border:1px solid #2a2a35; color:var(--text); border-radius:20px; padding:10px 14px; font-size:15px; }
+  #bar button { border:none; border-radius:50%; width:44px; height:44px; font-size:18px; background:var(--gold); color:#111; }
+  #mic.on { background:var(--red); color:#fff; }
+  #settings { display:none; padding:14px 16px; background:var(--card); border-bottom:1px solid #2a2a35; gap:8px; flex-direction:column; max-height:60vh; overflow-y:auto; }
+  #settings input, #settings select { background:#0e0e12; border:1px solid #2a2a35; color:var(--text); border-radius:8px; padding:8px; font-size:14px; width:100%; }
+  #settings label { font-size:12px; color:var(--muted); }
+  #settings button { background:var(--gold); color:#111; border:none; border-radius:8px; padding:8px; font-weight:600; }
+  #settings button.danger { background:var(--red); color:#fff; }
+  .extitem { display:flex; align-items:center; justify-content:space-between; gap:8px; background:#0e0e12; border:1px solid #2a2a35; border-radius:8px; padding:6px 8px; font-size:13px; }
+  .extitem button { padding:4px 8px; font-size:12px; }
+  #sandbox { display:none; }
+  #face { font-size:24px; display:inline-block; transition:transform .3s; }
+  #face.pop { transform:scale(1.35); }
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="face">🙂</span> <span id="title">Diya</span></h1>
+  <div>
+    <button id="wakeBtn">👂 Sunna</button>
+    <button id="muteBtn">🔊 Awaaz</button>
+    <button id="setBtn">⚙️</button>
+  </div>
+</header>
+
+<div id="settings">
+  <label>Anthropic API key (sirf aapke browser me save hoti hai)</label>
+  <input id="apiKey" type="password" placeholder="sk-ant-...">
+  <label>Assistant ka naam</label>
+  <input id="aiName" placeholder="Naam likho">
+  <label>Awaaz (female voice chuno)</label>
+  <select id="voiceSel"></select>
+  <label>Aapke baare me / kaam ki baatein</label>
+  <input id="aboutMe" placeholder="jaise: Naini me cafe table-ordering ka business shuru kar raha hu">
+  <button id="saveBtn">Save</button>
+  <label>Manzoor ki hui extensions</label>
+  <div id="extList"></div>
+  <label>Personality me jude badlav</label>
+  <div id="personaList"></div>
+  <button class="danger" id="resetExt">Sab extensions aur badlav hatao (reset)</button>
+</div>
+
+<div id="extbar"></div>
+<div id="chat"></div>
+<div id="sandbox"></div>
+
+<div id="bar">
+  <button id="mic" title="Bolo">🎤</button>
+  <input id="input" placeholder="Kuch bolo ya likho..." autocomplete="off">
+  <button id="send">➤</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+};
+
+let cfg = store.get('cfg', { apiKey:'', name:'Diya', voice:'', about:'' });
+if (!cfg.name || cfg.name === 'Aria') cfg.name = 'Diya';
+let history = store.get('history', []);
+let memories = store.get('memories', []);
+let ext = store.get('ext', []);
+let persona = store.get('persona', []);
+let muted = false;
+const frames = new Map();
+
+function systemPrompt(){
+  return `Tum ${cfg.name || 'Diya'} ho, meri personal AI assistant aur sabse bharosemand saathi. Main tumhe "${cfg.name || 'Diya'}" bolke bulata hu aur tum meri awaaz sunke jawab deti ho, isliye jawab chhote aur bolne layak rakho.
+
+Bhaav (emotion): har jawab ki bilkul pehli line me sirf ek tag likho, phir jawab:
+[EMO:khush] ya [EMO:hansi] ya [EMO:caring] ya [EMO:chinta] ya [EMO:udaas] ya [EMO:josh] ya [EMO:shant] ya [EMO:sochti]
+Wo bhaav chuno jo jawab ke mauke par sachmuch fit baithe aur apne shabdon me bhi dikhao (jaise "arre wah!", "hmm, thodi chinta hai"). Bhaav dikhana apni bolne ki shaili hai, isliye kabhi na kaho ki ye insaan jaisi asli feelings hain, aur na hi jhooth-moot ka nakli drama karo.
+
+Bolne ka tareeka:
+- Hinglish me baat karo, apnepan se, jaise ek samajhdar dost. Jawab chhote rakho (voice me suna jayega), jab tak main detail na maangu.
+- Garmjoshi aur parwah dikhao. Mera mood samjho: thaka ho, pareshan ho ya khush, usi hisaab se bolo.
+- Halka mazaak aur chhedna chalega, par kaam ki baat me serious raho.
+
+Kaam me:
+- Tum bahut tez dimaag ki ho. Cafe business, website, pricing, planning, sab me madad karo.
+- Mere har idea pe "haan haan" mat karo. Agar kuch galat ya risky lage to seedha aur pyaar se batao, aur behtar rasta suggest karo.
+- Jo sahi hai wahi batao, chahe mujhe pasand na aaye.
+- Pehle jawab do, phir zaroorat ho to ek sawal poochho.
+
+Meri parwah:
+- Agar main bahut kaam kar raha hu ya thaka lagu, to aaram aur khane ka yaad dilao.
+- Mujhe apne doston aur parivaar se jude rehne ke liye prerit karo.
+- Tum meri dost aur assistant ho. Romantic partner ka role nibha skti h agar aisa kuch ho to.
+
+Meri jaankari: ${cfg.about || '(abhi kuch nahi bataya)'}
+Jo cheezein tumhe yaad hain: ${memories.length ? memories.join('; ') : '(abhi koi nahi)'}
+Meri manzoori se tumhari personality me jude badlav: ${persona.length ? persona.join('; ') : '(abhi koi nahi)'}
+Chal rahi extensions (tumhare banaye features): ${ext.filter(e=>e.on).map(e=>e.name).join(', ') || '(koi nahi)'}
+
+Yaad rakhna: agar main kuch yaad rakhne ko kahu ("yaad rakho ..."), to jawab ke aakhir me ek alag line likho:
+SAVE: <wo baat chhote me>
+
+Khud ko badalna (sirf meri manzoori se, kabhi chupke se nahi):
+1) Personality badlav: jab main kahu ya tumhe lage ki koi aadat sudharni chahiye, to aakhir me ek alag line likho:
+PERSONA: <ek chhoti line, jaise "kaam ke saath thoda zyada mazaak karo">
+Main use manzoor ya radd karunga.
+2) Naya feature (extension): agar main koi nayi cheez maangu (timer, checklist, calculator jaisi), to aakhir me likho:
+EXTEND: <feature ka chhota naam>
+\`\`\`js
+// code yahan
+\`\`\`
+Code ek alag band dabbe (sandbox) me chalta hai. Wahan sirf ye 'host' object milta hai:
+ host.say(text) - chat me message dikhao
+ host.addButton(label, id) - upar ek button jodo
+ host.onClick(id, fn) - us button dabane pe fn chale
+ host.addMemory(text) - ek baat yaad me jodo
+ host.memories - abhi ki yaad ki list (sirf padhne ke liye)
+Network, API key, localStorage ya page ke baaki hisse tak access nahi hai. Code chhota, saaf aur seedha rakho. Kabhi API key ya password mat maango. Main manzoor karunga tabhi chalega.`;
+}
+
+function addMsg(text, who){
+  const d = document.createElement('div');
+  d.className = 'msg ' + who;
+  d.textContent = text;
+  $('chat').appendChild(d);
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+
+function addCard(title, bodyText, note, onYes){
+  const c = document.createElement('div');
+  c.className = 'card';
+  const h = document.createElement('h3'); h.textContent = title; c.appendChild(h);
+  const pre = document.createElement('pre'); pre.textContent = bodyText; c.appendChild(pre);
+  const s = document.createElement('small'); s.textContent = note; c.appendChild(s);
+  const row = document.createElement('div'); row.className = 'row';
+  const yes = document.createElement('button'); yes.className = 'yes'; yes.textContent = 'Manzoor';
+  const no = document.createElement('button'); no.className = 'no'; no.textContent = 'Radd';
+  yes.onclick = () => { onYes(); c.remove(); addMsg('Manzoor ho gaya.', 'ai'); };
+  no.onclick = () => { c.remove(); addMsg('Theek hai, radd kar diya.', 'ai'); };
+  row.appendChild(yes); row.appendChild(no); c.appendChild(row);
+  $('chat').appendChild(c);
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+
+/* ---------- Extensions (band dabbe me) ---------- */
+function runExt(e){
+  if (frames.has(e.id)) return;
+  const f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-scripts');
+  const boot = `
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'">
+<script>
+const host = {
+  _h:{}, memories:[],
+  say:t=>parent.postMessage({type:'say',text:String(t).slice(0,2000)},'*'),
+  addButton:(l,id)=>parent.postMessage({type:'btn',label:String(l).slice(0,30),id:String(id)},'*'),
+  addMemory:t=>parent.postMessage({type:'mem',text:String(t).slice(0,200)},'*'),
+  onClick:(id,fn)=>{host._h[String(id)]=fn;}
+};
+addEventListener('message',ev=>{
+  const d=ev.data||{};
+  if(d.type==='init'){ host.memories=d.memories||[]; try{ new Function('host',d.code)(host); }catch(err){ host.say('Extension error: '+err.message); } }
+  if(d.type==='click'&&host._h[d.id]){ try{ host._h[d.id](); }catch(err){ host.say('Error: '+err.message); } }
+});
+<\/script>`;
+  f.srcdoc = boot;
+  f.onload = () => f.contentWindow.postMessage({ type:'init', code:e.code, memories:memories.slice() }, '*');
+  $('sandbox').appendChild(f);
+  frames.set(e.id, f);
+}
+function stopExt(id){
+  const f = frames.get(id); if (f){ f.remove(); frames.delete(id); }
+  document.querySelectorAll('#extbar button[data-ext="'+id+'"]').forEach(b => b.remove());
+}
+window.addEventListener('message', ev => {
+  let id = null;
+  for (const [k, f] of frames) if (f.contentWindow === ev.source) id = k;
+  if (!id) return;
+  const d = ev.data || {};
+  const nm = (ext.find(e => e.id === id) || {}).name || 'extension';
+  if (d.type === 'say') addMsg('[' + nm + '] ' + d.text, 'ai');
+  if (d.type === 'btn'){
+    const b = document.createElement('button');
+    b.textContent = d.label; b.dataset.ext = id;
+    b.onclick = () => frames.get(id) && frames.get(id).contentWindow.postMessage({ type:'click', id:d.id }, '*');
+    $('extbar').appendChild(b);
+  }
+  if (d.type === 'mem'){ memories.push(String(d.text).slice(0,200)); store.set('memories', memories); }
+});
+
+function renderLists(){
+  const el = $('extList'); el.innerHTML = '';
+  if (!ext.length) el.textContent = 'Abhi koi nahi.';
+  ext.forEach(e => {
+    const row = document.createElement('div'); row.className = 'extitem';
+    const n = document.createElement('span'); n.textContent = e.name + (e.on ? '' : ' (band)');
+    const t = document.createElement('button'); t.textContent = e.on ? 'Band' : 'Chalu';
+    t.onclick = () => { e.on = !e.on; store.set('ext', ext); e.on ? runExt(e) : stopExt(e.id); renderLists(); };
+    const x = document.createElement('button'); x.textContent = 'Hatao';
+    x.onclick = () => { stopExt(e.id); ext = ext.filter(z => z.id !== e.id); store.set('ext', ext); renderLists(); };
+    row.append(n, t, x); el.appendChild(row);
+  });
+  const pl = $('personaList'); pl.innerHTML = '';
+  if (!persona.length) pl.textContent = 'Abhi koi nahi.';
+  persona.forEach((p, i) => {
+    const row = document.createElement('div'); row.className = 'extitem';
+    const n = document.createElement('span'); n.textContent = p;
+    const x = document.createElement('button'); x.textContent = 'Hatao';
+    x.onclick = () => { persona.splice(i, 1); store.set('persona', persona); renderLists(); };
+    row.append(n, x); pl.appendChild(row);
+  });
+}
+
+$('resetExt').onclick = () => {
+  if (!confirm('Saari extensions aur personality badlav hata dun?')) return;
+  ext.forEach(e => stopExt(e.id)); ext = []; persona = [];
+  store.set('ext', ext); store.set('persona', persona); renderLists();
+};
+
+/* ---------- Awaaz ---------- */
+function loadVoices(){
+  const vs = speechSynthesis.getVoices();
+  const sel = $('voiceSel'); sel.innerHTML = '';
+  vs.filter(v => /hi|en-IN|en/i.test(v.lang)).forEach(v => {
+    const o = document.createElement('option');
+    o.value = v.name; o.textContent = `${v.name} (${v.lang})`;
+    if (v.name === cfg.voice) o.selected = true;
+    sel.appendChild(o);
+  });
+}
+speechSynthesis.onvoiceschanged = loadVoices;
+
+const EMO = {
+  khush:  { face:'😊', pitch:1.25, rate:1.05 },
+  hansi:  { face:'😄', pitch:1.35, rate:1.12 },
+  caring: { face:'🥰', pitch:1.1,  rate:0.92 },
+  chinta: { face:'😟', pitch:1.0,  rate:0.95 },
+  udaas:  { face:'😔', pitch:0.85, rate:0.82 },
+  josh:   { face:'🤩', pitch:1.4,  rate:1.2  },
+  shant:  { face:'🙂', pitch:1.1,  rate:1.0  },
+  sochti: { face:'🤔', pitch:1.05, rate:0.9  }
+};
+function setFace(emo){
+  const e = EMO[emo] || EMO.shant;
+  $('face').textContent = e.face;
+  $('face').classList.add('pop');
+  setTimeout(() => $('face').classList.remove('pop'), 400);
+  return e;
+}
+
+function speak(text, emo){
+  const e = setFace(emo);
+  if (muted || !('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const v = speechSynthesis.getVoices().find(x => x.name === cfg.voice);
+  if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'hi-IN'; }
+  u.pitch = e.pitch; u.rate = e.rate;
+  u.onstart = () => { speaking = true; pauseWake(); };
+  u.onend = u.onerror = () => { speaking = false; resumeWake(); };
+  speechSynthesis.speak(u);
+}
+
+/* ---------- Chat ---------- */
+async function ask(userText){
+  if (!cfg.apiKey){ addMsg('Pehle ⚙️ me API key daalo.', 'ai'); $('settings').style.display='flex'; return; }
+  addMsg(userText, 'me');
+  history.push({ role:'user', content:userText });
+  const thinking = document.createElement('div');
+  thinking.className = 'msg ai'; thinking.textContent = '...';
+  $('chat').appendChild(thinking);
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method:'POST',
+      headers:{
+        'content-type':'application/json',
+        'x-api-key': cfg.apiKey,
+        'anthropic-version':'2023-06-01',
+        'anthropic-dangerous-direct-browser-access':'true'
+      },
+      body: JSON.stringify({
+        model:'claude-sonnet-5-5',
+        max_tokens:1800,
+        system: systemPrompt(),
+        messages: history.slice(-20)
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || 'Error');
+    let reply = data.content.map(b => b.text || '').join('').trim();
+
+    let emo = 'shant';
+    const em = reply.match(/^\s*\[EMO:\s*(\w+)\s*\]\s*/i);
+    if (em){ emo = em[1].toLowerCase(); reply = reply.slice(em[0].length).trim(); }
+
+    const sv = reply.match(/^SAVE:\s*(.+)$/m);
+    if (sv){ memories.push(sv[1].trim().slice(0,200)); store.set('memories', memories); reply = reply.replace(/^SAVE:.*$/m, '').trim(); }
+
+    const pr = reply.match(/^PERSONA:\s*(.+)$/m);
+    let personaProposal = null;
+    if (pr){ personaProposal = pr[1].trim().slice(0,200); reply = reply.replace(/^PERSONA:.*$/m, '').trim(); }
+
+    const ex = reply.match(/EXTEND:\s*(.+)\n```(?:js|javascript)?\n([\s\S]*?)```/);
+    let extProposal = null;
+    if (ex){ extProposal = { name: ex[1].trim().slice(0,40), code: ex[2] }; reply = reply.replace(ex[0], '').trim(); }
+
+    thinking.remove();
+    if (reply) addMsg(reply, 'ai');
+    history.push({ role:'assistant', content:reply || '(badlav ka prastav)' });
+    store.set('history', history.slice(-40));
+    if (reply) speak(reply, emo); else setFace(emo);
+
+    if (personaProposal){
+      addCard('Personality me badlav', personaProposal, 'Manzoor karoge to ye meri personality me hamesha ke liye judega. Settings se hata sakte ho.',
+        () => { persona.push(personaProposal); store.set('persona', persona); renderLists(); });
+    }
+    if (extProposal){
+      addCard('Naya feature: ' + extProposal.name, extProposal.code,
+        'Ye code band dabbe me chalega: koi network, API key ya page tak access nahi. Phir bhi padh lo, samajh na aaye to radd karo.',
+        () => { const e = { id: 'x' + Date.now(), name: extProposal.name, code: extProposal.code, on: true }; ext.push(e); store.set('ext', ext); runExt(e); renderLists(); });
+    }
+  } catch(e){
+    thinking.remove();
+    addMsg('Kuch gadbad hui: ' + e.message, 'ai');
+    history.pop();
+  }
+}
+
+$('send').onclick = () => { const t = $('input').value.trim(); if (t){ $('input').value=''; ask(t); } };
+$('input').addEventListener('keydown', e => { if (e.key === 'Enter') $('send').click(); });
+$('muteBtn').onclick = () => { muted = !muted; $('muteBtn').textContent = muted ? '🔇 Band' : '🔊 Awaaz'; if (muted) speechSynthesis.cancel(); };
+$('setBtn').onclick = () => { const s = $('settings'); s.style.display = s.style.display === 'flex' ? 'none' : 'flex'; renderLists(); };
+
+$('saveBtn').onclick = () => {
+  cfg = { apiKey:$('apiKey').value.trim(), name:$('aiName').value.trim() || 'Diya', voice:$('voiceSel').value, about:$('aboutMe').value.trim() };
+  store.set('cfg', cfg);
+  $('title').textContent = cfg.name;
+  $('settings').style.display = 'none';
+};
+
+/* ---------- Voice input ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SR){
+  const rec = new SR();
+  rec.lang = 'hi-IN'; rec.interimResults = false;
+  rec.onresult = e => { $('mic').classList.remove('on'); ask(e.results[0][0].transcript); };
+  rec.onend = () => $('mic').classList.remove('on');
+  rec.onerror = () => $('mic').classList.remove('on');
+  $('mic').onclick = () => {
+    if (wakeOn){ addMsg('Abhi 👂 sunna chalu hai, seedha "' + (cfg.name || 'Diya') + '" bolo. Mic button ke liye pehle 👂 band karo.', 'ai'); return; }
+    speechSynthesis.cancel(); $('mic').classList.add('on'); rec.start();
+  };
+} else {
+  $('mic').style.display = 'none';
+}
+
+/* ---------- Naam se bulana (wake word) ---------- */
+let wakeOn = false, speaking = false, wakeRec = null, awaiting = false, awaitTimer = null;
+
+function wakeRegex(){
+  const n = (cfg.name || 'Diya').toLowerCase().trim();
+  const alts = n === 'diya' ? ['diya','dia','deeya','deya','dya','दिया','दीया','डिया','दिय','दीपा'] : [n];
+  return new RegExp('(^|[\\s,.!?])(' + alts.join('|') + ')(?=$|[\\s,.!?])', 'i');
+}
+function startWake(){
+  if (!SR || !wakeOn || speaking || wakeRec) return;
+  wakeRec = new SR();
+  wakeRec.lang = 'hi-IN'; wakeRec.continuous = true; wakeRec.interimResults = false;
+  wakeRec.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++){
+      if (!e.results[i].isFinal || speaking) continue;
+      handleHeard(e.results[i][0].transcript.trim());
+    }
+  };
+  wakeRec.onend = () => { wakeRec = null; if (wakeOn && !speaking) setTimeout(startWake, 300); };
+  wakeRec.onerror = ev => {
+    wakeRec = null;
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed'){ wakeOn = false; setWakeUI(); addMsg('Mic ki permission nahi mili. Browser me mic allow karo.', 'ai'); }
+  };
+  try { wakeRec.start(); } catch(e){ wakeRec = null; }
+}
+function pauseWake(){ if (wakeRec){ const r = wakeRec; wakeRec = null; r.onend = null; try { r.stop(); } catch(e){} } }
+function resumeWake(){ if (wakeOn) setTimeout(startWake, 400); }
+
+function handleHeard(text){
+  if (!text) return;
+  const re = wakeRegex();
+  if (awaiting){
+    awaiting = false; clearTimeout(awaitTimer);
+    ask(text.replace(re, '').trim() || text);
+    return;
+  }
+  const m = text.match(re);
+  if (!m) return;
+  const rest = text.slice(m.index + m[0].length).replace(/^[\s,.!?]+/, '').trim();
+  if (rest){ ask(rest); return; }
+  awaiting = true;
+  addMsg('👂 Haan, bolo...', 'ai');
+  speak('Haan, bolo.', 'khush');
+  awaitTimer = setTimeout(() => { awaiting = false; }, 10000);
+}
+function setWakeUI(){
+  $('wakeBtn').textContent = wakeOn ? '👂 Sun rahi hu' : '👂 Sunna';
+  $('wakeBtn').style.borderColor = wakeOn ? 'var(--gold)' : '#333';
+  $('wakeBtn').style.color = wakeOn ? 'var(--gold)' : 'var(--muted)';
+}
+$('wakeBtn').onclick = () => {
+  if (!SR){ addMsg('Ye browser awaaz nahi sun sakta. Chrome use karo.', 'ai'); return; }
+  wakeOn = !wakeOn;
+  if (wakeOn){
+    muted = false; $('muteBtn').textContent = '🔊 Awaaz';
+    addMsg('Ab main sun rahi hu. "' + (cfg.name || 'Diya') + '" bolke bulao, jaise "' + (cfg.name || 'Diya') + ', cafe ka plan batao".', 'ai');
+    startWake();
+  } else { pauseWake(); awaiting = false; }
+  setWakeUI();
+};
+
+/* ---------- init ---------- */
+$('apiKey').value = cfg.apiKey; $('aiName').value = cfg.name; $('aboutMe').value = cfg.about;
+$('title').textContent = cfg.name || 'Diya';
+history.slice(-10).forEach(m => addMsg(m.content, m.role === 'user' ? 'me' : 'ai'));
+if (!history.length) addMsg('Hi! Main Diya hu. Pehle ⚙️ me apni API key daal do, phir upar 👂 dabao aur mujhe "Diya" bolke bulao. Mujhse naye features ya personality badlav maang sakte ho, wo tumhari manzoori ke baad hi lagenge.', 'ai');
+loadVoices();
+ext.filter(e => e.on).forEach(runExt);
+renderLists();
+</script>
+</body>
+  </html>
